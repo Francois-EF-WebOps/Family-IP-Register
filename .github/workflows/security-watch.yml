@@ -1,0 +1,82 @@
+name: Repository security watch
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: repository-security-watch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository without persisting credentials
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # actions/checkout v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test security monitor
+        run: python -m unittest discover -s tests -p 'test_security_watch.py' -v
+
+      - name: Scan changed files or full repository
+        id: scan
+        env:
+          BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha || '' }}
+          HEAD_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          ARGS=()
+          if [ "$EVENT_NAME" = "schedule" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            ARGS+=(--scan-all)
+          fi
+          python scripts/security_watch.py \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            "${ARGS[@]}" \
+            --report "$RUNNER_TEMP/security-watch-report.json"
+
+      - name: Create a private-detail-free alert issue
+        if: steps.scan.outputs.alert == 'true' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+          REPORT_PATH: ${{ runner.temp }}/security-watch-report.json
+        run: |
+          TITLE="[Security watch] Review findings for ${HEAD_SHA:0:7}"
+          EXISTING="$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING" ]; then
+            echo "An open alert already exists: #$EXISTING"
+            exit 0
+          fi
+          python - "$REPORT_PATH" "$RUNNER_TEMP/security-alert.md" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1], encoding="utf-8"))
+          with open(sys.argv[2], "w", encoding="utf-8") as out:
+              out.write("## Automated repository security-watch finding\n\n")
+              out.write("The monitor found a protected-path change and/or a high-confidence credential pattern. ")
+              out.write("This alert intentionally contains no credential values or source snippets.\n\n")
+              out.write("| Type | Path | Line | Pattern |\n|---|---|---:|---|\n")
+              for item in report["findings"]:
+                  out.write(f"| {item['type']} | {item.get('path','')} | {item.get('line','')} | {item.get('pattern','')} |\n")
+              out.write("\n## Required response\n")
+              out.write("- Verify the commit and actor through GitHub's repository activity.\n")
+              out.write("- If a credential pattern is confirmed, revoke/rotate it immediately and investigate its history.\n")
+              out.write("- Do not paste secret values into this issue.\n")
+              out.write("\n## Detection limits\n")
+              for item in report["limitations"]:
+                  out.write(f"- {item}\n")
+          PY
+          gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/security-alert.md" --label security
