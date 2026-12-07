@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17243a">
+  <meta name="description" content="Local-first decision and production control centre.">
+  <title>Production Control Centre</title>
+  <link rel="stylesheet" href="./app.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="../">FIP <span>/ Operations</span></a>
+    <div class="top-actions"><span class="local-indicator">● LOCAL MODE</span><button id="export-data" class="button quiet">Export data</button><label class="button quiet import-button" for="import-file">Import</label><input id="import-file" type="file" accept="application/json,.json" hidden></div>
+  </header>
+  <main class="shell">
+    <section class="hero">
+      <p class="eyebrow">INTERNAL WORKSPACE · VERSION 0.1</p>
+      <h1>Make the decisions visible.<br><span>Then move the work.</span></h1>
+      <p class="intro">One place to confirm choices, keep unresolved questions visible, and turn approved decisions into work. Nothing is published or changed in connected repositories from here.</p>
+      <div class="hero-meta"><span>Phone-first</span><span>Local-first</span><span>Human approval</span><span>No paid services</span></div>
+    </section>
+
+    <section class="metrics" aria-label="Decision summary">
+      <article><span class="metric-label">Confirmed</span><strong id="count-confirmed">0</strong></article>
+      <article><span class="metric-label">Proposed</span><strong id="count-proposed">0</strong></article>
+      <article><span class="metric-label">Open questions</span><strong id="count-open">0</strong></article>
+      <article><span class="metric-label">Next actions</span><strong id="count-actions">0</strong></article>
+    </section>
+
+    <section class="toolbar">
+      <div><p class="eyebrow">DECISION REGISTER</p><h2>Choices & commitments</h2></div>
+      <button id="new-decision" class="button primary">+ Add decision</button>
+    </section>
+    <div class="filters" role="group" aria-label="Filter decisions">
+      <button class="filter active" data-filter="all">All</button>
+      <button class="filter" data-filter="proposed">Proposed</button>
+      <button class="filter" data-filter="confirmed">Confirmed</button>
+      <button class="filter" data-filter="rejected">Rejected</button>
+      <button class="filter" data-filter="reopened">Reopened</button>
+    </div>
+    <section id="decision-list" class="decision-list" aria-live="polite"></section>
+
+    <section class="work-section">
+      <div class="toolbar"><div><p class="eyebrow">DELIVERY QUEUE</p><h2>Next actions</h2></div><span class="small-note">Tasks created from decisions</span></div>
+      <div id="action-list" class="action-list"></div>
+    </section>
+
+    <section class="boundaries">
+      <div><p class="eyebrow">CURRENT BOUNDARIES</p><h2>What this version does not do</h2></div>
+      <ul>
+        <li>No agent execution or autonomous changes.</li>
+        <li>No GitHub, Google Drive or Flow connection yet.</li>
+        <li>No cloud sync or multi-user collaboration.</li>
+        <li>Local browser storage is not a secure vault or backup.</li>
+      </ul>
+    </section>
+    <footer>Production Control Centre v0.1 · Data stays in this browser until you export it.</footer>
+  </main>
+
+  <dialog id="decision-dialog">
+    <form id="decision-form" method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow">DECISION RECORD</p><h2 id="dialog-title">Add a decision</h2></div><button type="button" id="close-dialog" class="close" aria-label="Close">×</button></div>
+      <input type="hidden" id="decision-id">
+      <label>Decision or question<input id="decision-title" required maxlength="140" placeholder="What needs to be decided?"></label>
+      <label>Workstream<select id="decision-stream"><option>Production Control Centre</option><option>Phone-First Orchestration Kit</option><option>Agent workflows</option><option>Content production</option><option>Application factory</option><option>Storage & integrations</option><option>Security & governance</option></select></label>
+      <label>Preferred choice<textarea id="decision-choice" rows="2" placeholder="What are we choosing?"></textarea></label>
+      <label>Alternatives considered<textarea id="decision-alternatives" rows="2" placeholder="What else could we do?"></textarea></label>
+      <label>Reason / evidence<textarea id="decision-reason" rows="3" placeholder="Why this choice? What evidence supports it?"></textarea></label>
+      <label>Next action<input id="decision-next" maxlength="160" placeholder="One concrete action"></label>
+      <label>Owner<input id="decision-owner" maxlength="80" placeholder="Person or role"></label>
+      <label>Initial status<select id="decision-status"><option value="proposed">Proposed — needs confirmation</option><option value="confirmed">Confirmed</option><option value="rejected">Rejected</option></select></label>
+      <div class="form-actions"><button type="button" id="cancel-dialog" class="button quiet">Cancel</button><button type="submit" class="button primary">Save record</button></div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
