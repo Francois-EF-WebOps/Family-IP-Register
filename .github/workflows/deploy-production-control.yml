@@ -28,10 +28,8 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
+      - name: Validate workflow YAML
+        run: ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/deploy-production-control.yml")'
 
       - name: Validate Production Control Centre files
         run: |
@@ -40,10 +38,28 @@ jobs:
           test -s production-control/app.js
           test -s production-control/README.md
 
+      - name: Check GitHub Pages is enabled for Actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! pages_json="$(gh api "repos/${GITHUB_REPOSITORY}/pages" 2>/dev/null)"; then
+            echo "::error title=GitHub Pages is not enabled or accessible::Enable GitHub Pages once in repository Settings > Pages, then set Build and deployment > Source to GitHub Actions. Also confirm this workflow retains pages: write permission."
+            exit 1
+          fi
+
+          build_type="$(jq -r '.build_type // empty' <<< "$pages_json")"
+          if [ "$build_type" != "workflow" ]; then
+            echo "::error title=GitHub Pages source is not Actions::Open repository Settings > Pages and set Build and deployment > Source to GitHub Actions."
+            exit 1
+          fi
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: production-control/
 
       - name: Deploy to GitHub Pages
         id: deployment
