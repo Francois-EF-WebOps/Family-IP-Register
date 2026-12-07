@@ -1,6 +1,7 @@
 name: Generation engine and Character Studio tests
 
 on:
+  workflow_dispatch:
   push:
     paths:
       - 'scripts/generate.py'
