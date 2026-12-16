@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: github-pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -24,14 +24,15 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # actions/checkout v4.2.2
         with:
-          enablement: true
+          persist-credentials: false
+
+      - name: Validate workflow YAML
+        run: ruby -e 'require "yaml"; YAML.parse_file(".github/workflows/deploy-production-control.yml")'
 
       - name: Validate Production Control Centre files
         run: |
@@ -40,11 +41,29 @@ jobs:
           test -s production-control/app.js
           test -s production-control/README.md
 
+      - name: Check GitHub Pages is enabled for Actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! pages_json="$(gh api "repos/${GITHUB_REPOSITORY}/pages" 2>/dev/null)"; then
+            echo "::error title=GitHub Pages is not enabled or accessible::Enable GitHub Pages once in repository Settings > Pages, then set Build and deployment > Source to GitHub Actions. Also confirm this workflow retains pages: write permission."
+            exit 1
+          fi
+
+          build_type="$(jq -r '.build_type // empty' <<< "$pages_json")"
+          if [ "$build_type" != "workflow" ]; then
+            echo "::error title=GitHub Pages source is not Actions::Open repository Settings > Pages and set Build and deployment > Source to GitHub Actions."
+            exit 1
+          fi
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # actions/configure-pages v5
+
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # actions/upload-pages-artifact v3.0.1
         with:
-          path: .
+          path: production-control/
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # actions/deploy-pages v4.0.5
