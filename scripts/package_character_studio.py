@@ -58,9 +58,9 @@ def build(output: Path) -> dict:
 
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name in FILES:
-            archive.write(APP / name, arcname=f"Universal-Character-Studio/{name}")
+            archive.write(APP / name, arcname=name)
         archive.writestr(
-            "Universal-Character-Studio/PACKAGE-MANIFEST.json",
+            "PACKAGE-MANIFEST.json",
             json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         )
 
@@ -69,12 +69,12 @@ def build(output: Path) -> dict:
         if bad:
             raise SystemExit(f"ZIP CRC verification failed: {bad}")
         names = set(archive.namelist())
-        expected = {f"Universal-Character-Studio/{name}" for name in FILES}
-        expected.add("Universal-Character-Studio/PACKAGE-MANIFEST.json")
+        expected = set(FILES)
+        expected.add("PACKAGE-MANIFEST.json")
         if names != expected:
             raise SystemExit("ZIP contents do not match the release allowlist")
         packaged_fixtures = json.loads(
-            archive.read("Universal-Character-Studio/characters.json")
+            archive.read("characters.json")
         )
         if set(packaged_fixtures["characters"]) != {"fin", "nik"}:
             raise SystemExit("Packaged fixture verification failed")
