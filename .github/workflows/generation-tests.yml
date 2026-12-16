@@ -46,6 +46,13 @@ jobs:
       - run: node --check character-studio/studio.js
       - run: node --check character-studio/workflow.js
       - run: node tests/test_character_studio_runtime.js
+      - run: python scripts/package_character_studio.py --output /tmp/Universal-Character-Studio-0.1.0-beta.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact v4.6.2
+        with:
+          name: universal-character-studio-0.1.0-beta
+          path: /tmp/Universal-Character-Studio-0.1.0-beta.zip
+          if-no-files-found: error
+          retention-days: 7
       - run: |
           python scripts/generate.py --job examples/jobs/content.example.json --output-dir /tmp/fip-generation-content
           python scripts/generate.py --job examples/jobs/digital-product.example.json --output-dir /tmp/fip-generation-product
