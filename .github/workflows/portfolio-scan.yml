@@ -1,4 +1,4 @@
-name: Portfolio scan
+name: Portfolio workspace scan
 
 on:
   workflow_dispatch:
@@ -6,13 +6,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: portfolio-workspace-scan
+  cancel-in-progress: true
+
 jobs:
   scan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check out control repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # actions/checkout v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Run offline workspace scanner
         run: |
@@ -21,24 +27,13 @@ jobs:
             --output reports/workspace-scan.md \
             --log-file .family-ops/logs/runtime.jsonl
 
-      - name: Run read-only GitHub account inventory
-        env:
-          GH_PORTFOLIO_TOKEN: ${{ secrets.GH_PORTFOLIO_TOKEN }}
-        run: |
-          python3 scripts/github_inventory.py \
-            --owner Francois-EF-WebOps \
-            --json-output reports/github-inventory.json \
-            --markdown-output reports/github-inventory.md
-
-      - name: Publish inventory, workspace report and run log
+      - name: Publish workspace report and run log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact v4.6.2
         with:
-          name: portfolio-inventory-${{ github.run_number }}
+          name: portfolio-workspace-scan-${{ github.run_number }}
           path: |
             reports/workspace-scan.md
-            reports/github-inventory.md
-            reports/github-inventory.json
             .family-ops/logs/runtime.jsonl
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7
