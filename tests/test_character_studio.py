@@ -92,8 +92,15 @@ class CharacterStudioFixtureTests(unittest.TestCase):
         self.assertIn('safeHexColor(hints.skin_fill, "#c58f72")', SCRIPT)
         self.assertIn('safeHexColor(hints.hair_fill, "#332820")', SCRIPT)
         self.assertIn('safeHexColor(character.appearance?.garment_colour, "#f4f0df")', SCRIPT)
-        self.assertIn("current.appearance = {...current.appearance, ...saved.appearance}", SCRIPT)
+        self.assertIn("function restoreEditableAppearance(fixture, saved)", SCRIPT)
+        self.assertIn("current = restoreEditableAppearance(fixture, saved)", SCRIPT)
+        self.assertNotIn("current.appearance = {...current.appearance, ...saved.appearance}", SCRIPT)
         self.assertIn("escapeXml(character.name)", SCRIPT)
+
+    def test_saved_appearance_restoration_uses_an_explicit_allowlist(self):
+        self.assertIn("includes(appearance.garment_style)", SCRIPT)
+        self.assertIn("typeof appearance.show_accessory === \"boolean\"", SCRIPT)
+        self.assertIn("safeHexColor(", SCRIPT)
 
 
 if __name__ == "__main__":
