@@ -217,3 +217,65 @@ export async function deleteOwnerRecords(db, ownerId, confirmDelete) {
   ]);
   return { deleted: true };
 }
+
+export async function tracePublication(db, ownerId, url) {
+  if (!ownerId) throw new Error('Authenticated owner identity is required.');
+  const parsed = parseVideoReference(url);
+  const publication = await db.prepare(
+    "SELECT publication_id AS publicationId, platform, external_id AS externalId, external_url AS url, owner_entered_title AS title, owner_confirmed_published_at AS publishedAt, created_at AS createdAt FROM publications WHERE owner_id = ? AND platform = 'youtube' AND external_id = ?"
+  ).bind(ownerId, parsed.videoId).first();
+  if (!publication) return { found: false, videoId: parsed.videoId, url: parsed.canonicalUrl };
+
+  const [assets, relationships, rightsEvidence] = await Promise.all([
+    db.prepare(
+      'SELECT a.asset_id AS assetId, a.name, a.asset_type AS assetType, a.source_ref AS sourceRef, a.source_version AS sourceVersion, a.sha256, a.rights_status AS rightsStatus FROM asset_publications ap JOIN assets a ON a.owner_id = ap.owner_id AND a.asset_id = ap.asset_id WHERE ap.owner_id = ? AND ap.publication_id = ?'
+    ).bind(ownerId, publication.publicationId).all(),
+    db.prepare(
+      'SELECT ar.source_asset_id AS sourceAssetId, source.name AS sourceName, ar.derivative_asset_id AS derivativeAssetId, derivative.name AS derivativeName, ar.relationship_type AS relationshipType FROM asset_relationships ar JOIN assets source ON source.owner_id = ar.owner_id AND source.asset_id = ar.source_asset_id JOIN assets derivative ON derivative.owner_id = ar.owner_id AND derivative.asset_id = ar.derivative_asset_id WHERE ar.owner_id = ? AND (ar.source_asset_id IN (SELECT asset_id FROM asset_publications WHERE owner_id = ? AND publication_id = ?) OR ar.derivative_asset_id IN (SELECT asset_id FROM asset_publications WHERE owner_id = ? AND publication_id = ?))'
+    ).bind(ownerId, ownerId, publication.publicationId, ownerId, publication.publicationId).all(),
+    db.prepare(
+      'SELECT re.evidence_id AS evidenceId, re.asset_id AS assetId, re.evidence_ref AS evidenceRef, re.status, re.notes, re.reviewed_by AS reviewedBy, re.reviewed_at AS reviewedAt FROM rights_evidence re JOIN asset_publications ap ON ap.owner_id = re.owner_id AND ap.asset_id = re.asset_id WHERE re.owner_id = ? AND ap.publication_id = ?'
+    ).bind(ownerId, publication.publicationId).all(),
+  ]);
+
+  return {
+    found: true,
+    publication,
+    assets: assets.results || [],
+    derivativeRelationships: relationships.results || [],
+    rightsEvidence: rightsEvidence.results || [],
+  };
+}
+
+export async function traceAsset(db, ownerId, assetId) {
+  if (!ownerId) throw new Error('Authenticated owner identity is required.');
+  if (typeof assetId !== 'string' || !ASSET_ID_PATTERN.test(assetId)) throw new Error('assetId is invalid.');
+  const asset = await db.prepare(
+    'SELECT asset_id AS assetId, name, asset_type AS assetType, source_ref AS sourceRef, source_version AS sourceVersion, sha256, rights_status AS rightsStatus, created_at AS createdAt FROM assets WHERE owner_id = ? AND asset_id = ?'
+  ).bind(ownerId, assetId).first();
+  if (!asset) return { found: false, assetId };
+
+  const [publications, parentRelationships, derivativeRelationships, rightsEvidence] = await Promise.all([
+    db.prepare(
+      'SELECT p.publication_id AS publicationId, p.platform, p.external_id AS externalId, p.external_url AS url, p.owner_entered_title AS title, ap.relationship_type AS relationshipType FROM asset_publications ap JOIN publications p ON p.owner_id = ap.owner_id AND p.publication_id = ap.publication_id WHERE ap.owner_id = ? AND ap.asset_id = ?'
+    ).bind(ownerId, assetId).all(),
+    db.prepare(
+      'SELECT ar.source_asset_id AS sourceAssetId, source.name AS sourceName, ar.relationship_type AS relationshipType FROM asset_relationships ar JOIN assets source ON source.owner_id = ar.owner_id AND source.asset_id = ar.source_asset_id WHERE ar.owner_id = ? AND ar.derivative_asset_id = ?'
+    ).bind(ownerId, assetId).all(),
+    db.prepare(
+      'SELECT ar.derivative_asset_id AS derivativeAssetId, derivative.name AS derivativeName, ar.relationship_type AS relationshipType FROM asset_relationships ar JOIN assets derivative ON derivative.owner_id = ar.owner_id AND derivative.asset_id = ar.derivative_asset_id WHERE ar.owner_id = ? AND ar.source_asset_id = ?'
+    ).bind(ownerId, assetId).all(),
+    db.prepare(
+      'SELECT evidence_id AS evidenceId, evidence_ref AS evidenceRef, status, notes, reviewed_by AS reviewedBy, reviewed_at AS reviewedAt FROM rights_evidence WHERE owner_id = ? AND asset_id = ?'
+    ).bind(ownerId, assetId).all(),
+  ]);
+
+  return {
+    found: true,
+    asset,
+    publications: publications.results || [],
+    derivedFrom: parentRelationships.results || [],
+    derivatives: derivativeRelationships.results || [],
+    rightsEvidence: rightsEvidence.results || [],
+  };
+}
