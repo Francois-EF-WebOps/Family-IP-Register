@@ -175,7 +175,7 @@ export async function handleAuthRequest(request, env) {
     }));
 
     const grantWrite = form.get('grant_write') === 'yes';
-    const scopes = grantWrite ? ['mcp:read', 'mcp:write'] : ['mcp:read'];
+    const scopes = Array.isArray(stored.authRequest.scope) ? stored.authRequest.scope : [];
     const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
       request: stored.authRequest,
       userId: ownerId,
