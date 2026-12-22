@@ -1,0 +1,39 @@
+name: YouTube Asset Provenance Core
+
+on:
+  pull_request:
+    paths:
+      - "integrations/youtube-asset-mcp/**"
+      - ".github/workflows/youtube-asset-mcp.yml"
+  push:
+    branches: [main]
+    paths:
+      - "integrations/youtube-asset-mcp/**"
+      - ".github/workflows/youtube-asset-mcp.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: integrations/youtube-asset-mcp
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Install pinned direct dependencies
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Run JavaScript tests
+        run: npm test
+      - name: Check JavaScript syntax
+        run: npm run check
+      - name: Validate D1 migration and constraints
+        run: python3 -m unittest discover -s tests -v
+      - name: Validate Cloudflare Worker build
+        run: npx wrangler deploy --dry-run --outdir=dist
