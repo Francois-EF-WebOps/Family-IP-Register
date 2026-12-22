@@ -8,6 +8,8 @@ import {
   registerDerivative,
   registerRightsEvidence,
   deleteOwnerRecords,
+  traceAsset,
+  tracePublication,
 } from '../src/registry.js';
 
 function fakeDb(firstResult = { asset_id: 'AST-0001' }) {
@@ -120,4 +122,28 @@ test('deletes only the authenticated owner records after explicit confirmation',
   assert.equal(db.batches.length, 1);
   assert.equal(db.batches[0].length, 6);
   assert.ok(db.batches[0].every((statement) => statement.args[0] === 'owner-a'));
+});
+
+test('traces a publication through linked assets and rights evidence using owner-scoped queries', async () => {
+  const db = fakeDb();
+  const result = await tracePublication(db, 'owner-a', 'https://youtu.be/abcdefghijk');
+  assert.equal(result.found, true);
+  assert.equal(result.publication.asset_id, 'AST-0001');
+  assert.equal(result.assets.length, 0);
+  assert.ok(db.statements.every((statement) => statement.args[0] === 'owner-a'));
+});
+
+test('returns not found for an unregistered publication or asset', async () => {
+  const db = fakeDb(null);
+  assert.equal((await tracePublication(db, 'owner-a', 'https://youtu.be/abcdefghijk')).found, false);
+  assert.equal((await traceAsset(db, 'owner-a', 'AST-0001')).found, false);
+});
+
+test('traces an asset with owner-scoped publication and derivative relationships', async () => {
+  const db = fakeDb();
+  const result = await traceAsset(db, 'owner-a', 'AST-0001');
+  assert.equal(result.found, true);
+  assert.equal(result.asset.asset_id, 'AST-0001');
+  assert.deepEqual(result.publications, []);
+  assert.ok(db.statements.every((statement) => statement.args[0] === 'owner-a'));
 });
