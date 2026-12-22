@@ -12,6 +12,8 @@ import {
   registerPublication,
   registerRightsEvidence,
   searchAssets,
+  traceAsset,
+  tracePublication,
 } from './registry.js';
 import { previewPublicUploads, resolveUploadsPlaylist } from './youtube.js';
 import { handleAuthRequest } from './auth.js';
@@ -82,6 +84,30 @@ function createServer() {
     },
     async ({ query }) => {
       try { return textResult(await searchAssets(env.DB, identity.ownerId, query || '')); }
+      catch (error) { return textError(error); }
+    },
+  );
+
+  server.registerTool(
+    'publication_trace',
+    {
+      description: 'Trace an owner-registered YouTube publication to its linked original assets, source/derivative relationships and recorded rights evidence. Read-only; does not infer permission.',
+      inputSchema: z.object({ url: z.string().url().max(1024) }),
+    },
+    async ({ url }) => {
+      try { return textResult(await tracePublication(env.DB, identity.ownerId, url)); }
+      catch (error) { return textError(error); }
+    },
+  );
+
+  server.registerTool(
+    'asset_trace',
+    {
+      description: 'Trace an asset to its registered publications, parent source assets, derivatives and rights evidence. Read-only; does not infer permission.',
+      inputSchema: z.object({ assetId: z.string().min(3).max(128) }),
+    },
+    async ({ assetId }) => {
+      try { return textResult(await traceAsset(env.DB, identity.ownerId, assetId)); }
       catch (error) { return textError(error); }
     },
   );
