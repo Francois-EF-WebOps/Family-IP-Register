@@ -1,6 +1,7 @@
 import { parseVideoReference } from './youtube.js';
 
 const RIGHTS_STATES = new Set(['unknown', 'pending', 'cleared', 'restricted', 'disputed']);
+const EVIDENCE_STATES = new Set(['supporting', 'pending_review', 'disputed', 'rejected']);
 const ASSET_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
 
 export function validateAssetInput(input) {
@@ -16,6 +17,12 @@ export function validateAssetInput(input) {
   }
   if (input.sha256 != null && !/^[a-fA-F0-9]{64}$/.test(input.sha256)) {
     throw new Error('sha256 must be a 64-character hexadecimal digest.');
+  }
+  if (input.sourceRef != null && (typeof input.sourceRef !== 'string' || input.sourceRef.length > 1024)) {
+    throw new Error('sourceRef must be a string of at most 1024 characters.');
+  }
+  if (input.sourceVersion != null && (typeof input.sourceVersion !== 'string' || input.sourceVersion.length > 240)) {
+    throw new Error('sourceVersion must be a string of at most 240 characters.');
   }
   const rightsStatus = input.rightsStatus ?? 'unknown';
   if (!RIGHTS_STATES.has(rightsStatus)) throw new Error('Unsupported rightsStatus.');
@@ -39,15 +46,25 @@ export function validatePublicationInput(input) {
   if (input.assetId != null && (typeof input.assetId !== 'string' || !ASSET_ID_PATTERN.test(input.assetId))) {
     throw new Error('assetId is invalid.');
   }
+  const publicationId = input.publicationId || crypto.randomUUID();
+  if (typeof publicationId !== 'string' || !ASSET_ID_PATTERN.test(publicationId)) {
+    throw new Error('publicationId is invalid.');
+  }
   const title = input.title == null ? null : String(input.title).trim();
   if (title && title.length > 240) throw new Error('Publication title is too long.');
+  let publishedAt = input.publishedAt || null;
+  if (publishedAt != null) {
+    if (typeof publishedAt !== 'string' || Number.isNaN(Date.parse(publishedAt))) {
+      throw new Error('publishedAt must be a valid date string.');
+    }
+  }
   return {
-    publicationId: input.publicationId || crypto.randomUUID(),
+    publicationId,
     platform: 'youtube',
     externalId: parsed.videoId,
     externalUrl: parsed.canonicalUrl,
     ownerEnteredTitle: title || null,
-    ownerConfirmedPublishedAt: input.publishedAt || null,
+    ownerConfirmedPublishedAt: publishedAt,
     assetId: input.assetId || null,
   };
 }
@@ -55,10 +72,12 @@ export function validatePublicationInput(input) {
 export async function registerAsset(db, ownerId, input, now = new Date().toISOString()) {
   if (!ownerId) throw new Error('Authenticated owner identity is required.');
   const asset = validateAssetInput(input);
-  await db.prepare(
-    'INSERT INTO assets (owner_id, asset_id, name, asset_type, source_ref, source_version, sha256, rights_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).bind(ownerId, asset.assetId, asset.name, asset.assetType, asset.sourceRef, asset.sourceVersion, asset.sha256, asset.rightsStatus, now, now).run();
-  await writeAudit(db, ownerId, 'asset.register', asset.assetId, 'success', now);
+  await db.batch([
+    db.prepare(
+      'INSERT INTO assets (owner_id, asset_id, name, asset_type, source_ref, source_version, sha256, rights_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).bind(ownerId, asset.assetId, asset.name, asset.assetType, asset.sourceRef, asset.sourceVersion, asset.sha256, asset.rightsStatus, now, now),
+    auditStatement(db, ownerId, 'asset.register', asset.assetId, 'success', now),
+  ]);
   return asset;
 }
 
@@ -73,33 +92,68 @@ export async function registerPublication(db, ownerId, input, now = new Date().t
     if (!asset) throw new Error('The linked asset does not exist for this owner.');
   }
 
-  await db.prepare(
-    'INSERT INTO publications (owner_id, publication_id, platform, external_id, external_url, owner_entered_title, owner_confirmed_published_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).bind(ownerId, publication.publicationId, publication.platform, publication.externalId, publication.externalUrl, publication.ownerEnteredTitle, publication.ownerConfirmedPublishedAt, now, now).run();
+  const statements = [
+    db.prepare(
+      'INSERT INTO publications (owner_id, publication_id, platform, external_id, external_url, owner_entered_title, owner_confirmed_published_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).bind(ownerId, publication.publicationId, publication.platform, publication.externalId, publication.externalUrl, publication.ownerEnteredTitle, publication.ownerConfirmedPublishedAt, now, now),
+  ];
 
   if (publication.assetId) {
-    await db.prepare(
+    statements.push(db.prepare(
       "INSERT INTO asset_publications (owner_id, asset_id, publication_id, relationship_type, created_at) VALUES (?, ?, ?, 'published_as', ?)"
-    ).bind(ownerId, publication.assetId, publication.publicationId, now).run();
+    ).bind(ownerId, publication.assetId, publication.publicationId, now));
   }
-
-  await writeAudit(db, ownerId, 'publication.register', publication.publicationId, 'success', now);
+  statements.push(auditStatement(db, ownerId, 'publication.register', publication.publicationId, 'success', now));
+  await db.batch(statements);
   return publication;
 }
 
 export async function registerDerivative(db, ownerId, sourceAssetId, derivativeInput, now = new Date().toISOString()) {
   if (!ownerId) throw new Error('Authenticated owner identity is required.');
+  if (typeof sourceAssetId !== 'string' || !ASSET_ID_PATTERN.test(sourceAssetId)) {
+    throw new Error('sourceAssetId is invalid.');
+  }
   const source = await db.prepare(
     'SELECT asset_id FROM assets WHERE owner_id = ? AND asset_id = ?'
   ).bind(ownerId, sourceAssetId).first();
   if (!source) throw new Error('The source asset does not exist for this owner.');
 
-  const derivative = await registerAsset(db, ownerId, derivativeInput, now);
-  await db.prepare(
-    "INSERT INTO asset_relationships (owner_id, source_asset_id, derivative_asset_id, relationship_type, created_at) VALUES (?, ?, ?, 'derivative_of', ?)"
-  ).bind(ownerId, sourceAssetId, derivative.assetId, now).run();
-  await writeAudit(db, ownerId, 'asset.derivative.register', derivative.assetId, 'success', now);
+  const derivative = validateAssetInput(derivativeInput);
+  await db.batch([
+    db.prepare(
+      'INSERT INTO assets (owner_id, asset_id, name, asset_type, source_ref, source_version, sha256, rights_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).bind(ownerId, derivative.assetId, derivative.name, derivative.assetType, derivative.sourceRef, derivative.sourceVersion, derivative.sha256, derivative.rightsStatus, now, now),
+    db.prepare(
+      "INSERT INTO asset_relationships (owner_id, source_asset_id, derivative_asset_id, relationship_type, created_at) VALUES (?, ?, ?, 'derivative_of', ?)"
+    ).bind(ownerId, sourceAssetId, derivative.assetId, now),
+    auditStatement(db, ownerId, 'asset.derivative.register', derivative.assetId, 'success', now),
+  ]);
   return { sourceAssetId, derivative };
+}
+
+export async function registerRightsEvidence(db, ownerId, input, now = new Date().toISOString()) {
+  if (!ownerId) throw new Error('Authenticated owner identity is required.');
+  if (!input || typeof input !== 'object') throw new Error('Rights evidence input is required.');
+  if (typeof input.assetId !== 'string' || !ASSET_ID_PATTERN.test(input.assetId)) throw new Error('assetId is invalid.');
+  if (typeof input.evidenceRef !== 'string' || !input.evidenceRef.trim() || input.evidenceRef.length > 1024) {
+    throw new Error('evidenceRef must contain 1-1024 characters.');
+  }
+  if (!EVIDENCE_STATES.has(input.status)) throw new Error('Unsupported evidence status.');
+  const asset = await db.prepare(
+    'SELECT asset_id FROM assets WHERE owner_id = ? AND asset_id = ?'
+  ).bind(ownerId, input.assetId).first();
+  if (!asset) throw new Error('The evidence target asset does not exist for this owner.');
+
+  const evidenceId = input.evidenceId || crypto.randomUUID();
+  if (typeof evidenceId !== 'string' || !ASSET_ID_PATTERN.test(evidenceId)) throw new Error('evidenceId is invalid.');
+  const notes = input.notes == null ? null : String(input.notes).slice(0, 2000);
+  await db.batch([
+    db.prepare(
+      'INSERT INTO rights_evidence (owner_id, evidence_id, asset_id, evidence_ref, status, notes, reviewed_by, reviewed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).bind(ownerId, evidenceId, input.assetId, input.evidenceRef.trim(), input.status, notes, input.reviewedBy || null, input.reviewedAt || null, now),
+    auditStatement(db, ownerId, 'rights.evidence.register', evidenceId, 'success', now),
+  ]);
+  return { evidenceId, assetId: input.assetId, evidenceRef: input.evidenceRef.trim(), status: input.status };
 }
 
 export async function searchAssets(db, ownerId, query = '') {
@@ -113,7 +167,7 @@ export async function searchAssets(db, ownerId, query = '') {
 
 export async function reconcileOwner(db, ownerId) {
   if (!ownerId) throw new Error('Authenticated owner identity is required.');
-  const [unlinkedPublications, unpublishedAssets, unresolvedRights] = await Promise.all([
+  const [unlinkedPublications, unlinkedAssets, unresolvedRights] = await Promise.all([
     db.prepare(
       'SELECT p.publication_id AS publicationId, p.external_url AS url, p.owner_entered_title AS title FROM publications p LEFT JOIN asset_publications ap ON ap.owner_id = p.owner_id AND ap.publication_id = p.publication_id WHERE p.owner_id = ? AND ap.publication_id IS NULL'
     ).bind(ownerId).all(),
@@ -126,14 +180,14 @@ export async function reconcileOwner(db, ownerId) {
   ]);
   return {
     unlinkedPublications: unlinkedPublications.results || [],
-    unpublishedAssets: unpublishedAssets.results || [],
+    unlinkedAssets: unlinkedAssets.results || [],
     unresolvedRights: unresolvedRights.results || [],
   };
 }
 
 export async function exportOwnerRecords(db, ownerId) {
   if (!ownerId) throw new Error('Authenticated owner identity is required.');
-  const tables = ['assets', 'publications', 'asset_publications', 'asset_relationships', 'rights_evidence'];
+  const tables = ['assets', 'publications', 'asset_publications', 'asset_relationships', 'rights_evidence', 'audit_events'];
   const lines = [];
   for (const table of tables) {
     const rows = await db.prepare('SELECT * FROM ' + table + ' WHERE owner_id = ?').bind(ownerId).all();
@@ -144,8 +198,8 @@ export async function exportOwnerRecords(db, ownerId) {
   return lines.join('\n') + (lines.length ? '\n' : '');
 }
 
-async function writeAudit(db, ownerId, operation, targetId, outcome, now) {
-  await db.prepare(
+function auditStatement(db, ownerId, operation, targetId, outcome, now) {
+  return db.prepare(
     'INSERT INTO audit_events (owner_id, event_id, actor_id, operation, target_id, outcome, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).bind(ownerId, crypto.randomUUID(), ownerId, operation, targetId, outcome, now).run();
+  ).bind(ownerId, crypto.randomUUID(), ownerId, operation, targetId, outcome, now);
 }
