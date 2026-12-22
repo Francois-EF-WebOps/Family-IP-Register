@@ -7,6 +7,7 @@ import {
   registerPublication,
   registerDerivative,
   registerRightsEvidence,
+  deleteOwnerRecords,
 } from '../src/registry.js';
 
 function fakeDb(firstResult = { asset_id: 'AST-0001' }) {
@@ -108,4 +109,15 @@ test('publication, derivative and rights evidence writes are batched atomically'
     status: 'supporting',
   });
   assert.equal(db.batches[2].length, 2);
+});
+
+test('deletes only the authenticated owner records after explicit confirmation', async () => {
+  const db = fakeDb();
+  await assert.rejects(() => deleteOwnerRecords(db, 'owner-a', false), /Explicit delete confirmation/);
+  assert.equal(db.batches.length, 0);
+  const result = await deleteOwnerRecords(db, 'owner-a', true);
+  assert.deepEqual(result, { deleted: true });
+  assert.equal(db.batches.length, 1);
+  assert.equal(db.batches[0].length, 6);
+  assert.ok(db.batches[0].every((statement) => statement.args[0] === 'owner-a'));
 });
