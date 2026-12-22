@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  validateAssetInput,
+  validatePublicationInput,
+  registerAsset,
+  registerPublication,
+  registerDerivative,
+  registerRightsEvidence,
+} from '../src/registry.js';
+
+function fakeDb(firstResult = { asset_id: 'AST-0001' }) {
+  const batches = [];
+  const statements = [];
+  return {
+    batches,
+    statements,
+    prepare(sql) {
+      const statement = {
+        sql,
+        args: [],
+        bind(...args) { this.args = args; statements.push(this); return this; },
+        async first() { return firstResult; },
+        async all() { return { results: [] }; },
+        async run() { return { success: true }; },
+      };
+      return statement;
+    },
+    async batch(items) {
+      batches.push(items);
+      return items.map(() => ({ success: true }));
+    },
+  };
+}
+
+test('validates and normalizes asset records', () => {
+  const asset = validateAssetInput({
+    assetId: 'AST-0001',
+    name: '  Original Song  ',
+    assetType: 'audio',
+    sha256: 'A'.repeat(64),
+  });
+  assert.equal(asset.name, 'Original Song');
+  assert.equal(asset.sha256, 'a'.repeat(64));
+  assert.equal(asset.rightsStatus, 'unknown');
+});
+
+test('rejects malformed asset identifiers, hashes and rights states', () => {
+  assert.throws(() => validateAssetInput({ assetId: 'x', name: 'Song', assetType: 'audio' }));
+  assert.throws(() => validateAssetInput({ assetId: 'AST-0001', name: 'Song', assetType: 'audio', sha256: 'bad' }));
+  assert.throws(() => validateAssetInput({ assetId: 'AST-0001', name: 'Song', assetType: 'audio', rightsStatus: 'approved-by-ai' }));
+});
+
+test('requires explicit owner confirmation for publication registration', () => {
+  assert.throws(() => validatePublicationInput({
+    url: 'https://youtube.com/watch?v=abcdefghijk',
+    ownerConfirmed: false,
+  }), /Owner confirmation/);
+});
+
+test('normalizes owner-confirmed publication URLs', () => {
+  const publication = validatePublicationInput({
+    url: 'https://youtu.be/abcdefghijk',
+    ownerConfirmed: true,
+    assetId: 'AST-0001',
+    title: 'Original upload',
+  });
+  assert.equal(publication.externalId, 'abcdefghijk');
+  assert.equal(publication.externalUrl, 'https://www.youtube.com/watch?v=abcdefghijk');
+  assert.equal(publication.assetId, 'AST-0001');
+});
+
+test('registry requires an authenticated owner and does not take owner from asset input', async () => {
+  const db = fakeDb();
+  await assert.rejects(() => registerAsset(db, '', {
+    assetId: 'AST-0001', name: 'Song', assetType: 'audio',
+  }), /Authenticated owner identity/);
+
+  await registerAsset(db, 'owner-from-auth-context', {
+    ownerId: 'attacker-controlled-owner',
+    assetId: 'AST-0001',
+    name: 'Song',
+    assetType: 'audio',
+  });
+  assert.equal(db.batches.length, 1);
+  assert.equal(db.batches[0][0].args[0], 'owner-from-auth-context');
+});
+
+test('publication, derivative and rights evidence writes are batched atomically', async () => {
+  const db = fakeDb();
+  await registerPublication(db, 'owner-a', {
+    url: 'https://youtube.com/watch?v=abcdefghijk',
+    ownerConfirmed: true,
+    assetId: 'AST-0001',
+  });
+  assert.equal(db.batches[0].length, 3);
+
+  await registerDerivative(db, 'owner-a', 'AST-0001', {
+    assetId: 'AST-0002',
+    name: 'Short clip',
+    assetType: 'video',
+  });
+  assert.equal(db.batches[1].length, 3);
+
+  await registerRightsEvidence(db, 'owner-a', {
+    assetId: 'AST-0001',
+    evidenceRef: 'dropbox:/evidence/licence.pdf',
+    status: 'supporting',
+  });
+  assert.equal(db.batches[2].length, 2);
+});
