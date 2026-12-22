@@ -150,7 +150,7 @@ export async function registerRightsEvidence(db, ownerId, input, now = new Date(
   await db.batch([
     db.prepare(
       'INSERT INTO rights_evidence (owner_id, evidence_id, asset_id, evidence_ref, status, notes, reviewed_by, reviewed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).bind(ownerId, evidenceId, input.assetId, input.evidenceRef.trim(), input.status, notes, input.reviewedBy || null, input.reviewedAt || null, now),
+    ).bind(ownerId, evidenceId, input.assetId, input.evidenceRef.trim(), input.status, notes, input.status === 'pending_review' ? null : ownerId, input.status === 'pending_review' ? null : now, now),
     auditStatement(db, ownerId, 'rights.evidence.register', evidenceId, 'success', now),
   ]);
   return { evidenceId, assetId: input.assetId, evidenceRef: input.evidenceRef.trim(), status: input.status };
@@ -202,4 +202,18 @@ function auditStatement(db, ownerId, operation, targetId, outcome, now) {
   return db.prepare(
     'INSERT INTO audit_events (owner_id, event_id, actor_id, operation, target_id, outcome, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).bind(ownerId, crypto.randomUUID(), ownerId, operation, targetId, outcome, now);
+}
+
+export async function deleteOwnerRecords(db, ownerId, confirmDelete) {
+  if (!ownerId) throw new Error('Authenticated owner identity is required.');
+  if (confirmDelete !== true) throw new Error('Explicit delete confirmation is required.');
+  await db.batch([
+    db.prepare('DELETE FROM rights_evidence WHERE owner_id = ?').bind(ownerId),
+    db.prepare('DELETE FROM asset_publications WHERE owner_id = ?').bind(ownerId),
+    db.prepare('DELETE FROM asset_relationships WHERE owner_id = ?').bind(ownerId),
+    db.prepare('DELETE FROM publications WHERE owner_id = ?').bind(ownerId),
+    db.prepare('DELETE FROM assets WHERE owner_id = ?').bind(ownerId),
+    db.prepare('DELETE FROM audit_events WHERE owner_id = ?').bind(ownerId),
+  ]);
+  return { deleted: true };
 }
