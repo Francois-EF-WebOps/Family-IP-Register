@@ -7,7 +7,7 @@ class ProvenanceSchemaTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
         self.db.execute("PRAGMA foreign_keys = ON")
-        schema = Path(__file__).parents[1] / "src" / "schema.sql"
+        schema = Path(__file__).parents[1] / "migrations" / "0001_initial.sql"
         self.db.executescript(schema.read_text(encoding="utf-8"))
 
     def tearDown(self):
